@@ -270,6 +270,12 @@ def check_time_arrays(
 
     Set ``require_equal_timestamp_repeats`` to False to check only the time array lengths,
     e.g., when annual time is aligned with model_year and arrays differ by model year.
+
+    A time array belongs to one combination of all dimension columns present, including
+    model_year. With aligned annual time, every array therefore has length 1, however many
+    model years each combination of the other dimensions has; those differences are checked
+    against missing associations by the dimension-association check. The length check then
+    catches only duplicate rows.
     """
     logger.info("Check dataset time consistency by time array.")
     unique_array_cols = set(DimensionType.get_allowed_dimension_column_names()).intersection(

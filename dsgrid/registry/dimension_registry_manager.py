@@ -189,7 +189,7 @@ class DimensionRegistryManager(RegistryManagerBase):
 
         return dimensions
 
-    def register_from_config(
+    def register_from_config(  # ty: ignore[incompatible-method-override]
         self,
         config: DimensionsConfig,
         context: RegistrationContext,

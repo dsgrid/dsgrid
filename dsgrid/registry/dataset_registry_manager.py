@@ -94,7 +94,7 @@ class DatasetRegistryManager(RegistryManagerBase):
         self._store = store
 
     @classmethod
-    def load(
+    def load(  # ty: ignore[incompatible-method-override]
         cls,
         path: Path,
         params,

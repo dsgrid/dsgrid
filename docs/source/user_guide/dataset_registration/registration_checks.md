@@ -73,11 +73,14 @@ Timestamp range
 Uniform time arrays
 : Every combination of non-time dimensions must have the same set of
   timestamps. dsgrid checks both the count and the content of each group's time
-  array to ensure uniformity.
+  array to ensure uniformity. Exception: when annual time years equal
+  `model_year` on every row, each combination's time array is its model year, so
+  the combinations may differ between model years as long as the differences are
+  declared as missing associations.
 
 Model-year consistency (annual + historical)
 : For datasets with annual time resolution and a
-  `data_classification` of `historical`, every row's timestamp year must
+  `dataset_type` of `historical`, every row's timestamp year must
   equal its `model_year` value.
 
 Chronify-based checks

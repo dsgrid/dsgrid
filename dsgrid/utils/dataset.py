@@ -312,28 +312,6 @@ def _apply_scaling_factor_sql(
     return get_runtime_backend().sql(query)
 
 
-def check_historical_annual_time_model_year_consistency(
-    df: ibis.Table, time_column: str, model_year_column: str
-) -> None:
-    """Check that the model year values match the time dimension years for a historical
-    dataset with an annual time dimension.
-    """
-    invalid_df = filter_sql(
-        filter_sql(
-            df.select(time_column, model_year_column),
-            f"{time_column} IS NOT NULL",
-        ).distinct(),
-        f"{time_column} != {model_year_column}",
-    )
-    if not is_table_empty(invalid_df):
-        invalid = table_to_records(invalid_df.limit(100))
-        msg = (
-            "A historical dataset with annual time must have rows where the time years match the model years. "
-            f"{invalid}"
-        )
-        raise DSGInvalidDataset(msg)
-
-
 @track_timing(timer_stats_collector)
 def check_null_value_in_dimension_rows(dim_table, exclude_columns=None):
     if os.environ.get("__DSGRID_SKIP_CHECK_NULL_DIMENSION__"):

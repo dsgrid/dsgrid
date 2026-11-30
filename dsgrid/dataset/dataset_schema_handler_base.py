@@ -49,7 +49,6 @@ from dsgrid.query.dataset_mapping_plan import DatasetMappingPlan, MapOperation
 from dsgrid.query.query_context import QueryContext
 from dsgrid.query.models import ColumnType
 from dsgrid.ibis.operations import (
-    count_groups,
     drop_columns,
     except_all,
     join,
@@ -65,7 +64,6 @@ from dsgrid.registry.data_store_interface import DataStoreInterface
 from dsgrid.ibis.types import use_duckdb
 from dsgrid.units.convert import convert_units_unpivoted
 from dsgrid.utils.dataset import (
-    check_historical_annual_time_model_year_consistency,
     filter_out_expected_missing_associations,
     handle_dimension_association_errors,
     is_noop_mapping,
@@ -426,10 +424,13 @@ class DatasetSchemaHandlerBase(abc.ABC):
         time_dim = self._config.get_time_dimension()
         assert time_dim is not None, "time cannot be checked if the dataset has no time dimension"
         time_cols = self._get_time_dimension_columns()
-        time_dim.check_dataset_time_consistency(load_data_df, time_cols)
-        if not isinstance(time_dim, NoOpTimeDimensionConfig):
-            self._check_dataset_time_consistency_by_time_array(time_cols, load_data_df)
-        self._check_model_year_time_consistency(load_data_df)
+        time_dim.check_dataset_time_consistency(
+            load_data_df,
+            time_cols,
+            require_model_year_alignment=(
+                self._config.model.dataset_type == InputDatasetType.HISTORICAL
+            ),
+        )
 
     @track_timing(timer_stats_collector)
     def _check_dataset_time_consistency_with_chronify(self):
@@ -476,8 +477,6 @@ class DatasetSchemaHandlerBase(abc.ABC):
                     check_timestamps(store._backend, chronify_schema.name, chronify_schema)
                     store.drop_view(chronify_schema.name)
 
-            self._check_model_year_time_consistency(load_data_df)
-
     def get_chronify_schema(self, df: ibis.Table):
         time_dim = self._config.get_time_dimension()
         assert time_dim is not None
@@ -505,62 +504,6 @@ class DatasetSchemaHandlerBase(abc.ABC):
             time_array_id_columns=time_array_id_columns,
             value_column=value_column,
         )
-
-    def _check_model_year_time_consistency(self, df: ibis.Table):
-        time_dim = self._config.get_dimension(DimensionType.TIME)
-        if self._config.model.dataset_type == InputDatasetType.HISTORICAL and isinstance(
-            time_dim, AnnualTimeDimensionConfig
-        ):
-            annual_cols = time_dim.get_load_data_time_columns()
-            assert len(annual_cols) == 1
-            annual_col = annual_cols[0]
-            check_historical_annual_time_model_year_consistency(
-                df, annual_col, DimensionType.MODEL_YEAR.value
-            )
-
-    @staticmethod
-    @track_timing(timer_stats_collector)
-    def _check_dataset_time_consistency_by_time_array(
-        time_cols: list[str], load_data_df: ibis.Table
-    ) -> None:
-        """Check that each unique time array has the same timestamps.
-
-        Two independent conditions must hold. Every timestamp must be repeated the same
-        number of times, and every combination of non-time dimensions must have the same
-        time array length. Neither implies the other: time arrays can be ragged while
-        each timestamp still repeats an equal number of times.
-        """
-        logger.info("Check dataset time consistency by time array.")
-        unique_array_cols = set(DimensionType.get_allowed_dimension_column_names()).intersection(
-            load_data_df.columns
-        )
-        # Combine the two distinct-count checks into a single round-trip. The
-        # prior code issued two two-deep aggregations (group-by + count, then
-        # distinct + count) over the load_data table back-to-back; each pair
-        # forced a full scan. The cross-join here lets the planner share the
-        # underlying scan where the optimizer can, and even when it can't, the
-        # round-trip overhead is halved.
-        time_counts = count_groups(load_data_df, list(time_cols))
-        array_counts = count_groups(load_data_df, list(unique_array_cols))
-        combined = (
-            time_counts.aggregate(time=time_counts["count"].nunique())
-            .cross_join(array_counts.aggregate(array=array_counts["count"].nunique()))
-            .execute()
-        )
-        num_distinct_counts = int(combined["time"].iloc[0])
-        num_distinct_ta_counts = int(combined["array"].iloc[0])
-        if num_distinct_counts != 1:
-            msg = (
-                "All time arrays must be repeated the same number of times: "
-                f"unique timestamp repeats = {num_distinct_counts}"
-            )
-            raise DSGInvalidDataset(msg)
-        if num_distinct_ta_counts != 1:
-            msg = (
-                "All combinations of non-time dimensions must have the same time array length: "
-                f"unique time array lengths = {num_distinct_ta_counts}"
-            )
-            raise DSGInvalidDataset(msg)
 
     def _check_load_data_unpivoted_value_column(self, df):
         logger.info("Check load data unpivoted columns.")

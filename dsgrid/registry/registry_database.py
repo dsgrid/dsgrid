@@ -301,7 +301,7 @@ class RegistryDatabase:
         db_id = res.lastrowid
         new_model = self._add_database_id(conn, table, db_id)
         self._update_current_version(conn, model_type, model_id, db_id)
-        logger.error("Updated model_type=%s model_id=%s id=%s", model_type, model_id, db_id)
+        logger.info("Updated model_type=%s model_id=%s id=%s", model_type, model_id, db_id)
         return new_model
 
     def _add_database_id(self, conn: Connection, table: Table, db_id: int) -> dict[str, Any]:

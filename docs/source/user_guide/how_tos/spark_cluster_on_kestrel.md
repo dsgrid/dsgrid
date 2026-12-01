@@ -82,7 +82,12 @@ source /path/to/your/.venv/bin/activate   # or: conda activate <env>
 sparkctl configure --start
 ```
 
-Run `sparkctl --help` to see all available options.
+Run `sparkctl --help` to see all available options. For example, to put shuffle data on the local node and capture resource usage metrics:
+
+```bash
+sparkctl configure --local-storage --history-server --resource-monitor --metrics-csv
+sparkctl start
+```
 
 ### 4. Set Environment Variables
 
@@ -95,7 +100,13 @@ export JAVA_HOME=/datasets/images/apache_spark/jdk-21.0.7
 
 ### 5. Verify Cluster is Running
 
-The Spark cluster is now ready to use at `spark://$(hostname):7077`. The Spark master runs on this node (the first node of your allocation) and serves its web UI on port 8080. Get the node name:
+The Spark cluster is now ready to use at `spark://$(hostname):7077`. The Spark master runs on this node (the first node of your allocation) and serves its web UI on port 8080. For a quick check, verify that the number of alive workers is as expected:
+
+```bash
+curl -s http://$(hostname):8080/json/ | grep -E '"status"|"aliveworkers"'
+```
+
+To open the Spark dashboard(s), first get the node name:
 
 ```bash
 hostname

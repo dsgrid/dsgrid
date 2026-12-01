@@ -125,7 +125,7 @@ class ProjectRegistryManager(RegistryManagerBase):
         self._db = db
 
     @classmethod
-    def load(
+    def load(  # ty: ignore[incompatible-method-override]
         cls,
         path: Path,
         params: RegistryManagerParams,
@@ -275,7 +275,7 @@ class ProjectRegistryManager(RegistryManagerBase):
             src_dir = config_file.parent
             self.register_from_config(config, src_dir, context)
 
-    def register_from_config(
+    def register_from_config(  # ty: ignore[incompatible-method-override]
         self,
         config: ProjectConfig,
         src_dir: Path,

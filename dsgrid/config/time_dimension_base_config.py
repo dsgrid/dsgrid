@@ -37,13 +37,21 @@ class TimeDimensionBaseConfig(DimensionBaseConfigWithoutFiles, abc.ABC):
         msg = f"{type(self)}.to_chronify"
         raise NotImplementedError(msg)
 
-    def check_dataset_time_consistency(self, load_data_df, time_columns: list[str]) -> None:
+    def check_dataset_time_consistency(
+        self, load_data_df, time_columns: list[str], **kwargs
+    ) -> None:
         """Check consistency of the load data with the time dimension.
+
+        This is the single entry point for time checks of time dimensions that do not
+        support Chronify.
 
         Parameters
         ----------
         load_data_df : ibis.Table
         time_columns : list[str]
+        **kwargs
+            Options set by dataset-level policy that subclasses may accept, e.g.,
+            ``require_model_year_alignment`` for annual time.
 
         Raises
         ------

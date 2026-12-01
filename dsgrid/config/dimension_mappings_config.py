@@ -40,8 +40,8 @@ class DimensionMappingsConfig(ConfigBase):
         return DimensionMappingsConfigModel
 
     @classmethod
-    def load(cls, config_filename: Path, *args, **kwargs):
-        return super().load(config_filename, *args, **kwargs)
+    def load(cls, config_file: Path, *args, **kwargs):
+        return super().load(config_file, *args, **kwargs)
 
     @classmethod
     def load_from_model(cls, model):

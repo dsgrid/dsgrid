@@ -12,7 +12,7 @@ class NoOpTimeDimensionConfig(TimeDimensionBaseConfig):
     def model_class() -> Type[NoOpTimeDimensionModel]:
         return NoOpTimeDimensionModel
 
-    def check_dataset_time_consistency(self, load_data_df, time_columns) -> None:
+    def check_dataset_time_consistency(self, load_data_df, time_columns, **kwargs) -> None:
         pass
 
     def get_frequency(self) -> timedelta:

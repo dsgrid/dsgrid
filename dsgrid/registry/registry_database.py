@@ -301,7 +301,7 @@ class RegistryDatabase:
         db_id = res.lastrowid
         new_model = self._add_database_id(conn, table, db_id)
         self._update_current_version(conn, model_type, model_id, db_id)
-        logger.error("Updated model_type=%s model_id=%s id=%s", model_type, model_id, db_id)
+        logger.info("Updated model_type=%s model_id=%s id=%s", model_type, model_id, db_id)
         return new_model
 
     def _add_database_id(self, conn: Connection, table: Table, db_id: int) -> dict[str, Any]:
@@ -622,7 +622,8 @@ class RegistryDatabase:
 
 def create_tables(engine: Engine, metadata: MetaData) -> None:
     """Create the registry tables in the database."""
-    # Note to devs: Please update dev/registry_database.md if you change the schema.
+    # Note to devs: Please update docs/source/developer_guide/registry_database.md if you
+    # change the schema.
     Table(
         RegistryTables.KEY_VALUE.value,
         metadata,

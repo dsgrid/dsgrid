@@ -50,7 +50,9 @@ class DimensionMappingRegistryManager(RegistryManagerBase):
         self._dimension_mgr: DimensionRegistryManager | None = None
 
     @classmethod
-    def load(cls, path, params: RegistryManagerParams, dimension_manager, db):
+    def load(  # ty: ignore[incompatible-method-override]
+        cls, path, params: RegistryManagerParams, dimension_manager, db
+    ):
         mgr = cls._load(path, params)
         mgr.dimension_manager = dimension_manager
         mgr._db = db
@@ -402,7 +404,7 @@ class DimensionMappingRegistryManager(RegistryManagerBase):
             config = DimensionMappingsConfig.load(config_file)
             return self.register_from_config(config, context)
 
-    def register_from_config(
+    def register_from_config(  # ty: ignore[incompatible-method-override]
         self,
         config: DimensionMappingsConfig,
         context: RegistrationContext,

@@ -4,11 +4,11 @@ import ibis
 import pytest
 from chronify.time_range_generator_factory import make_time_range_generator
 
-from dsgrid.dataset.dataset_schema_handler_base import DatasetSchemaHandlerBase
 from dsgrid.dimension.base_models import DimensionType
 from dsgrid.config.annual_time_dimension_config import (
     AnnualTimeDimensionConfig,
     AnnualTimeDimensionModel,
+    check_time_arrays,
     map_annual_time_to_date_time,
 )
 from dsgrid.config.date_time_dimension_config import (
@@ -22,7 +22,6 @@ from dsgrid.dimension.time import (
     TimeIntervalType,
 )
 from dsgrid.exceptions import DSGInvalidDataset
-from dsgrid.utils.dataset import check_historical_annual_time_model_year_consistency
 from dsgrid.ibis.functions import cache, unpersist
 from dsgrid.ibis.session import (
     create_dataframe_from_dicts,
@@ -75,36 +74,6 @@ def annual_dataframe():
 
 
 @pytest.fixture
-def annual_dataframe_with_model_year_values():
-    yield [
-        {
-            "time_year": 2019,
-            "model_year": 2019,
-            "geography": "CO",
-            "electricity_sales": 602872.1,
-        },
-        {
-            "time_year": 2020,
-            "model_year": 2020,
-            "geography": "CO",
-            "electricity_sales": 702872.1,
-        },
-        {
-            "time_year": 2021,
-            "model_year": 2021,
-            "geography": "CO",
-            "electricity_sales": 802872.1,
-        },
-        {
-            "time_year": None,
-            "model_year": 2022,
-            "geography": "CO",
-            "electricity_sales": 902872.1,
-        },
-    ]
-
-
-@pytest.fixture
 def time_array_rows() -> list[dict[str, Any]]:
     """Two geographies, each covering the same two years: aligned time arrays."""
     return [
@@ -122,15 +91,7 @@ def _make_time_array_df(rows: list[dict[str, Any]]) -> ibis.Table:
 
 
 def _check_time_arrays(df: ibis.Table) -> None:
-    DatasetSchemaHandlerBase._check_dataset_time_consistency_by_time_array(["time_year"], df)
-
-
-@pytest.fixture
-def annual_dataframe_with_model_year_valid(annual_dataframe_with_model_year_values):
-    data = annual_dataframe_with_model_year_values
-    df = cache(create_dataframe_from_dicts(data))
-    yield df, "time_year", "model_year"
-    unpersist(df)
+    check_time_arrays(df, ["time_year"])
 
 
 @pytest.fixture
@@ -262,15 +223,22 @@ def test_map_annual_time_total_to_datetime_with_existing_model_year(
     assert by_model_year["2020"] == pytest.approx(702872.1 / expected_divisor)
 
 
+@pytest.mark.parametrize("time_year", [2019, None], ids=["mismatched", "null_time"])
 def test_map_annual_time_total_to_datetime_with_mismatched_model_year(
-    annual_time_dimension, date_time_dimension
+    annual_time_dimension, date_time_dimension, time_year
 ):
     """An existing model_year column whose values disagree with the annual time
-    column must be rejected."""
+    column, including a NULL annual time, must be rejected."""
     annual_time_dimension.model.measurement_type = MeasurementType.TOTAL
     data = [
         {
             "time_year": 2019,
+            "model_year": "2019",
+            "geography": "NM",
+            "electricity_sales": 502872.1,
+        },
+        {
+            "time_year": time_year,
             "model_year": "2030",
             "geography": "CO",
             "electricity_sales": 602872.1,
@@ -374,19 +342,6 @@ def test_map_annual_time_leap_year_tz_boundary(
         assert value == pytest.approx(expected_by_year[year])
 
 
-def test_historical_annual_model_year_consistency_valid(annual_dataframe_with_model_year_valid):
-    df, time_col, model_year_col = annual_dataframe_with_model_year_valid
-    check_historical_annual_time_model_year_consistency(df, time_col, model_year_col)
-
-
-def test_historical_annual_model_year_consistency_invalid(
-    annual_dataframe_with_model_year_invalid,
-):
-    df, time_col, model_year_col = annual_dataframe_with_model_year_invalid
-    with pytest.raises(DSGInvalidDataset):
-        check_historical_annual_time_model_year_consistency(df, time_col, model_year_col)
-
-
 def test_time_array_consistency_valid(time_array_rows):
     """Both geographies cover both years, so the time arrays are aligned."""
     _check_time_arrays(_make_time_array_df(time_array_rows))
@@ -430,3 +385,63 @@ def test_time_array_consistency_no_dimension_columns(time_array_rows):
         if x["geography"] == "CO"
     ]
     _check_time_arrays(_make_time_array_df(rows))
+
+
+def _annual_rows(rows: list[tuple[str, int | None, str]]) -> list[dict[str, Any]]:
+    return [
+        {"geography": geo, "time_year": year, "model_year": myear, "electricity_sales": 1.0}
+        for geo, year, myear in rows
+    ]
+
+
+_ALIGNED_SPARSE = [("CO", 2020, "2020"), ("CO", 2021, "2021"), ("NM", 2020, "2020")]
+_UNALIGNED_DENSE = [(geo, year, "2030") for geo in ("CO", "NM") for year in (2020, 2021)]
+
+
+@pytest.mark.parametrize(
+    "rows, require_alignment, error_match",
+    [
+        (_ALIGNED_SPARSE, False, None),
+        (_ALIGNED_SPARSE, True, None),
+        (_ALIGNED_SPARSE + [("NM", None, "2021")], True, None),
+        (_UNALIGNED_DENSE, False, None),
+        (_UNALIGNED_DENSE, True, "must have rows where the time years match the model years"),
+        (_UNALIGNED_DENSE[:-1], False, "unique timestamp repeats = 2"),
+    ],
+    ids=[
+        "aligned_sparse",
+        "aligned_sparse_historical",
+        "aligned_with_null_time_row",
+        "unaligned_dense",
+        "unaligned_dense_historical",
+        "unaligned_ragged",
+    ],
+)
+def test_annual_time_consistency(rows, require_alignment, error_match):
+    """Annual time aligned with model_year may have different dimension combinations per
+    model year; unaligned data must have identical time arrays; historical datasets must
+    be aligned. Rows with NULL time declare missing associations."""
+    config = AnnualTimeDimensionConfig(
+        AnnualTimeDimensionModel(
+            dimension_type=DimensionType.TIME,
+            class_name="AnnualTime",
+            module="dsgrid.dimension.standard",
+            name="annual_time",
+            description="test annual time",
+            ranges=[AnnualRangeModel(start="2020", end="2021", str_format="%Y")],
+            measurement_type=MeasurementType.TOTAL,
+            include_leap_day=True,
+        )
+    )
+    df = create_dataframe_from_dicts(_annual_rows(rows))
+    # A None in the rows makes pandas infer a float column; real data are integer years.
+    df = df.mutate(time_year=df["time_year"].cast("int64"))
+    if error_match is None:
+        config.check_dataset_time_consistency(
+            df, ["time_year"], require_model_year_alignment=require_alignment
+        )
+    else:
+        with pytest.raises(DSGInvalidDataset, match=error_match):
+            config.check_dataset_time_consistency(
+                df, ["time_year"], require_model_year_alignment=require_alignment
+            )

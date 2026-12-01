@@ -13,7 +13,7 @@ from dsgrid.dimension.time import AnnualTimeRange
 from dsgrid.exceptions import DSGInvalidDataset
 from dsgrid.time.types import AnnualTimestampType
 from dsgrid.dimension.time_utils import is_leap_year, build_annual_ranges
-from dsgrid.ibis.operations import cross_join, filter_sql
+from dsgrid.ibis.operations import count_groups, cross_join, filter_sql
 from dsgrid.ibis.table_utils import is_table_empty, table_column_to_list, table_to_records
 from dsgrid.utils.timing import timer_stats_collector, track_timing
 from dsgrid.ibis.session import get_runtime_session
@@ -37,7 +37,24 @@ class AnnualTimeDimensionConfig(TimeDimensionBaseConfig):
         return AnnualTimeDimensionModel
 
     @track_timing(timer_stats_collector)
-    def check_dataset_time_consistency(self, load_data_df, time_columns) -> None:
+    def check_dataset_time_consistency(
+        self,
+        load_data_df,
+        time_columns,
+        require_model_year_alignment: bool = False,
+        **kwargs,
+    ) -> None:
+        """Check that the load data are consistent with this annual time dimension.
+
+        1. The data's time years match the configured range.
+        2. If the data have a model_year column, check whether every row's time year equals
+           its model year. Rows with NULL time declare missing associations and are ignored.
+           If ``require_model_year_alignment`` is True (historical datasets), they must match.
+        3. Check the time arrays of the combinations of non-time dimensions. When time is
+           aligned with model_year, each combination's time array is its own model year, so
+           arrays legitimately differ between model years; only their lengths are compared.
+           Otherwise every combination must have the same time array.
+        """
         logger.info("Check AnnualTimeDimensionConfig dataset time consistency.")
         if len(time_columns) > 1:
             msg = (
@@ -65,6 +82,28 @@ class AnnualTimeDimensionConfig(TimeDimensionBaseConfig):
             )
             msg = f"load_data {time_col}s do not match expected times. mismatch={mismatch}"
             raise DSGInvalidDataset(msg)
+
+        myear_col = DimensionType.MODEL_YEAR.value
+        is_aligned = False
+        if myear_col in load_data_df.columns:
+            mismatches = get_annual_time_model_year_mismatches(
+                load_data_df, time_col, myear_col, ignore_null_time=True
+            )
+            is_aligned = is_table_empty(mismatches)
+            if require_model_year_alignment and not is_aligned:
+                invalid = table_to_records(mismatches.limit(100))
+                msg = (
+                    "A historical dataset with annual time must have rows where the time "
+                    f"years match the model years. {invalid}"
+                )
+                raise DSGInvalidDataset(msg)
+        if is_aligned:
+            logger.info(
+                "Annual time is aligned with %s; check time array lengths only.", myear_col
+            )
+        check_time_arrays(
+            load_data_df, time_columns, require_equal_timestamp_repeats=not is_aligned
+        )
 
     def build_time_dataframe(self) -> ibis.Table:
         time_col = self.get_load_data_time_columns()
@@ -204,6 +243,74 @@ def map_annual_time_to_date_time(
     return df2.select(**exprs)  # ty: ignore[invalid-argument-type]
 
 
+def get_annual_time_model_year_mismatches(
+    df: ibis.Table, annual_col: str, myear_column: str, ignore_null_time: bool = False
+) -> ibis.Table:
+    """Return the distinct (annual time, model_year) pairs that disagree.
+
+    A NULL on one side only counts as a mismatch. If ``ignore_null_time`` is True, rows
+    with NULL annual time (which declare missing associations) are excluded first.
+    """
+    pairs = df.select(annual_col, myear_column).distinct()
+    if ignore_null_time:
+        pairs = pairs.filter(pairs[annual_col].notnull())
+    return pairs.filter(~pairs[annual_col].cast("string").identical_to(pairs[myear_column]))
+
+
+@track_timing(timer_stats_collector)
+def check_time_arrays(
+    load_data_df: ibis.Table, time_cols: list[str], require_equal_timestamp_repeats: bool = True
+) -> None:
+    """Check that the time arrays of all combinations of non-time dimensions are consistent.
+
+    Two independent conditions must hold. Every timestamp must be repeated the same
+    number of times, and every combination of non-time dimensions must have the same
+    time array length. Neither implies the other: time arrays can be ragged while
+    each timestamp still repeats an equal number of times.
+
+    Set ``require_equal_timestamp_repeats`` to False to check only the time array lengths,
+    e.g., when annual time is aligned with model_year and arrays differ by model year.
+
+    A time array belongs to one combination of all dimension columns present, including
+    model_year. With aligned annual time, every array therefore has length 1, however many
+    model years each combination of the other dimensions has; those differences are checked
+    against missing associations by the dimension-association check. The length check then
+    catches only duplicate rows.
+    """
+    logger.info("Check dataset time consistency by time array.")
+    unique_array_cols = set(DimensionType.get_allowed_dimension_column_names()).intersection(
+        load_data_df.columns
+    )
+    array_counts = count_groups(load_data_df, list(unique_array_cols))
+    array_agg = array_counts.aggregate(array=array_counts["count"].nunique())
+    if require_equal_timestamp_repeats:
+        # Combine the two distinct-count checks into a single round-trip. Each is a
+        # two-deep aggregation that forces a full scan; the cross-join lets the planner
+        # share the underlying scan where it can and halves the round-trip overhead.
+        time_counts = count_groups(load_data_df, list(time_cols))
+        combined = (
+            time_counts.aggregate(time=time_counts["count"].nunique())
+            .cross_join(array_agg)
+            .execute()
+        )
+        num_distinct_counts = int(combined["time"].iloc[0])
+        if num_distinct_counts != 1:
+            msg = (
+                "All time arrays must be repeated the same number of times: "
+                f"unique timestamp repeats = {num_distinct_counts}"
+            )
+            raise DSGInvalidDataset(msg)
+    else:
+        combined = array_agg.execute()
+    num_distinct_ta_counts = int(combined["array"].iloc[0])
+    if num_distinct_ta_counts != 1:
+        msg = (
+            "All combinations of non-time dimensions must have the same time array length: "
+            f"unique time array lengths = {num_distinct_ta_counts}"
+        )
+        raise DSGInvalidDataset(msg)
+
+
 def _check_model_year_matches_annual_time(
     df: ibis.Table, annual_col: str, myear_column: str
 ) -> None:
@@ -215,8 +322,7 @@ def _check_model_year_matches_annual_time(
         If any (annual time, model_year) pair disagrees, including a NULL on
         one side only.
     """
-    pairs = df.select(annual_col, myear_column).distinct()
-    mismatches = pairs.filter(~pairs[annual_col].cast("string").identical_to(pairs[myear_column]))
+    mismatches = get_annual_time_model_year_mismatches(df, annual_col, myear_column)
     if not is_table_empty(mismatches):
         invalid = table_to_records(mismatches.limit(100))
         msg = (

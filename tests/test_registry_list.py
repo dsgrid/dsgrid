@@ -103,7 +103,17 @@ def test_registry_show_records(load_registry_manager):
 def test_registry_show_records_truncated(load_registry_manager, monkeypatch):
     """dsgrid registry dimension-mappings show notes when it truncates the records table."""
     conn, manager = load_registry_manager
-    mapping_id = next(x.mapping_id for x in manager.dimension_mapping_manager.db.iter_models())
+    # Pick a mapping with more than one record; the database's model order is not fixed,
+    # and a one-record mapping would not be truncated.
+    mapping_id = next(
+        (
+            x.mapping_id
+            for x in manager.dimension_mapping_manager.db.iter_models()
+            if len(x.records) > 1
+        ),
+        None,
+    )
+    assert mapping_id is not None, "the test registry has no mapping with more than one record"
     monkeypatch.setattr(dsgrid.cli.registry, "MAX_RECORDS_TO_SHOW", 1)
     result = CliRunner().invoke(
         cli, ["--url", conn.url, "registry", "dimension-mappings", "show", mapping_id]

@@ -431,6 +431,7 @@ class Project:
           - Change to a dataset version
           - Change to a project's dimension requirements for a dataset
           - Change to a dataset dimension mapping
+          - Change to the column type of the results
 
         Returns
         -------
@@ -444,6 +445,8 @@ class Project:
             "dataset_query_params": cast(
                 ProjectQueryModel, context.model
             ).project.dataset.params.model_dump(mode="json"),
+            # The cached table's column names depend on the column type.
+            "column_type": cast(ProjectQueryModel, context.model).result.column_type.value,
         }
         text = json.dumps(dataset_query_info, indent=2)
         hash_dir_name = compute_hash(text.encode())

@@ -2070,3 +2070,22 @@ def run_composite_dataset(
         )
         CompositeDatasetQuerySubmitter(project, output_dir).submit(query3.make_query())
         assert query3.validate()
+
+
+def test_cached_table_is_not_reused_across_column_types(tmp_path):
+    project = get_project(
+        QueryTestAnnualElectricityUseByState.get_db_connection(),
+        QueryTestAnnualElectricityUseByState.get_project_id(),
+    )
+    query = QueryTestAnnualElectricityUseByState(REGISTRY_PATH, project, output_dir=tmp_path)
+    model = query.make_query()
+    submitter = ProjectQuerySubmitter(project, tmp_path)
+    model.result = QueryResultParamsModel()
+    submitter.submit(model, persist_intermediate_table=True, load_cached_table=True)
+
+    model.result = QueryResultParamsModel(column_type=ColumnType.DIMENSION_TYPES)
+    df = submitter.submit(
+        model, persist_intermediate_table=True, load_cached_table=True, overwrite=True
+    )
+    assert "geography" in df.columns
+    assert "county" not in df.columns

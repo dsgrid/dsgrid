@@ -180,6 +180,7 @@ class ProjectBasedQuerySubmitter(QuerySubmitterBase):
           - Change to a dataset version
           - Change to a project's dimension requirements for a dataset
           - Change to a dataset dimension mapping
+          - Change to the column type of the results
         """
         assert isinstance(context.model, ProjectQueryModel) or isinstance(
             context.model, CreateCompositeDatasetQueryModel
@@ -187,6 +188,8 @@ class ProjectBasedQuerySubmitter(QuerySubmitterBase):
         data = {
             "project_major_version": VersionInfo.parse(self._project.config.model.version).major,
             "project_query": context.model.serialize_cached_content(),
+            # The cached table's column names depend on the column type.
+            "column_type": context.model.result.column_type.value,
             "datasets": [
                 self._project.config.get_dataset(x.dataset_id).model_dump(mode="json")
                 for x in context.model.project.dataset.source_datasets
